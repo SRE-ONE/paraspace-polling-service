@@ -1,0 +1,31 @@
+name: Zksync Dev Deployment
+
+on:
+  push:
+    branches:
+      - dev
+  workflow_dispatch:
+
+jobs:
+  call-dev-deploy:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      APPLICATION_NAME: paraspace-polling-service-zksync
+      DEPLOYMENT_ENV: dev
+      NETWORK: zksync
+      ECR_REPOSITORY: paraspace-polling-service-dev
+      ECS_CONTAINER_ENV_FILE_PATH: ./aws/ecs-container-config-zksync/dev-container-env
+      ECS_CLUSTER: paraspace-service-dev
+      SECURITY_GROUP_IDS_SSM: /dev/default-security-group
+      SUBNET_IDS_SSM: /dev/subnet-ids
+      VPC_ID_SSM: /dev/vpc-id
+    secrets:
+      ECS_EXECUTION_ROLE_ARN: ${{ secrets.ECS_EXECUTION_ROLE_ARN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.DEPLOYMENT_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DEPLOYMENT_AWS_SECRET_ACCESS_KEY }}
+      CONTAINER_CONFIG_S3_BUCKET: ${{ secrets.CONTAINER_CONFIG_S3_BUCKET }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      OPENSEARCH_PASSWD: ${{ secrets.OPENSEARCH_PASSWD }}
+      OPENSEARCH_HOST: ${{ secrets.OPENSEARCH_HOST }}
+      PAGERDUTY_INTEGRATION_KEY: ${{ secrets.TEST_PAGERDUTY_CLOUDWATCH_INTEGRATION_KEY }}
+      PAT: ${{ secrets.PAT }}

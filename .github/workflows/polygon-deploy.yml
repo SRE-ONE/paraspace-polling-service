@@ -1,0 +1,63 @@
+name: Polygon Staging & Prod Deployment
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+jobs:
+  call-staging-deploy:
+    uses: ./.github/workflows/deploy.yml
+    with:
+      APPLICATION_NAME: paraspace-polling-service-polygon
+      DEPLOYMENT_ENV: staging
+      NETWORK: polygon
+      ECR_REPOSITORY: paraspace-polling-service-staging
+      ECS_CONTAINER_ENV_FILE_PATH: ./aws/ecs-container-config-polygon/staging-container-env
+      ECS_CLUSTER: paraspace-service-staging
+      SECURITY_GROUP_IDS_SSM: /dev/default-security-group
+      SUBNET_IDS_SSM: /dev/subnet-ids
+      VPC_ID_SSM: /dev/vpc-id
+    secrets:
+      ECS_EXECUTION_ROLE_ARN: ${{ secrets.ECS_EXECUTION_ROLE_ARN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.DEPLOYMENT_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DEPLOYMENT_AWS_SECRET_ACCESS_KEY }}
+      CONTAINER_CONFIG_S3_BUCKET: ${{ secrets.CONTAINER_CONFIG_S3_BUCKET }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      OPENSEARCH_PASSWD: ${{ secrets.OPENSEARCH_PASSWD }}
+      OPENSEARCH_HOST: ${{ secrets.OPENSEARCH_HOST }}
+      PAGERDUTY_INTEGRATION_KEY: ${{ secrets.TEST_PAGERDUTY_CLOUDWATCH_INTEGRATION_KEY }}
+      PAT: ${{ secrets.PAT }}
+
+  wait-for-prod-approval:
+    runs-on: ubuntu-latest
+    environment: production-deployment-review
+    if: github.ref_name == 'master'
+    needs: call-staging-deploy
+    steps:
+      - run: echo "start production deployment"
+
+  call-prod-deploy:
+    needs: wait-for-prod-approval
+    uses: ./.github/workflows/deploy.yml
+    with:
+      APPLICATION_NAME: paraspace-polling-service-polygon
+      DEPLOYMENT_ENV: prod
+      NETWORK: polygon
+      ECR_REPOSITORY: paraspace-polling-service-prod
+      ECS_CONTAINER_ENV_FILE_PATH: ./aws/ecs-container-config-polygon/prod-container-env
+      ECS_CLUSTER: paraspace-service-prod
+      SECURITY_GROUP_IDS_SSM: /prod/default-security-group
+      SUBNET_IDS_SSM: /prod/subnet-ids
+      VPC_ID_SSM: /prod/vpc-id
+    secrets:
+      ECS_EXECUTION_ROLE_ARN: ${{ secrets.ECS_EXECUTION_ROLE_ARN }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.DEPLOYMENT_AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.DEPLOYMENT_AWS_SECRET_ACCESS_KEY }}
+      CONTAINER_CONFIG_S3_BUCKET: ${{ secrets.CONTAINER_CONFIG_S3_BUCKET }}
+      SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      OPENSEARCH_PASSWD: ${{ secrets.OPENSEARCH_PASSWD }}
+      OPENSEARCH_HOST: ${{ secrets.OPENSEARCH_HOST }}
+      PAGERDUTY_INTEGRATION_KEY: ${{ secrets.PROD_PAGERDUTY_INTEGRATION_KEY }}
+      PAT: ${{ secrets.PAT }}

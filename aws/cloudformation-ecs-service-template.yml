@@ -1,0 +1,387 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: The template used to create an ECS Service.
+Parameters:
+  ExecutionRoleArn:
+    Type: String
+  ECSClusterName:
+    Type: String
+  ApplicationName:
+    Type: String
+  EnvName:
+    Type: String
+  Network:
+    Type: String
+  SecurityGroupIDs:
+    Type: AWS::SSM::Parameter::Value<List<AWS::EC2::SecurityGroup::Id>>
+  SubnetIDs:
+    Type: AWS::SSM::Parameter::Value<List<AWS::EC2::Subnet::Id>>
+  VpcID:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::VPC::Id>
+  DockerImageUrl:
+    Type: String
+  EnvironmentFileUrl:
+    Type: String
+    Description: The s3 url that contains the list of ecs container environment variables
+  OpensearchPasswd:
+    Type: String
+  OpensearchHost:
+    Type: String
+  TaskDesiredCount:
+    Type: Number
+    Default: 1
+  TaskCpuSetting:
+    Type: Number
+    Default: 1024
+  TaskMemorySetting:
+    Type: Number
+    Default: 2048
+  PagerDutyIntegrationKey:
+    Type: String
+    Default: ''
+
+Resources:
+  ECSService:
+    Type: 'AWS::ECS::Service'
+    Properties:
+      Cluster: !Ref ECSClusterName
+      CapacityProviderStrategy:
+        - CapacityProvider: FARGATE
+          Base: 0
+          Weight: 1
+      TaskDefinition: !Ref TaskDefinition
+      ServiceName: !Sub ${ApplicationName}-${EnvName}
+      DesiredCount: !Ref TaskDesiredCount
+      EnableExecuteCommand: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          SecurityGroups: !Ref SecurityGroupIDs
+          Subnets: !Ref SubnetIDs
+      DeploymentConfiguration:
+        MaximumPercent: 200
+        MinimumHealthyPercent: 100
+      DeploymentController:
+        Type: ECS
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub ${ApplicationName}-${EnvName}
+      Cpu: !Ref TaskCpuSetting
+      Memory: !Ref TaskMemorySetting
+      NetworkMode: awsvpc
+      RequiresCompatibilities:
+        - FARGATE
+      ExecutionRoleArn: !Ref ExecutionRoleArn
+      TaskRoleArn: !Ref ExecutionRoleArn
+      ContainerDefinitions:
+        - Name: !Sub ${ApplicationName}-${EnvName}
+          Image: !Ref DockerImageUrl
+          EntryPoint:
+            - "/usr/local/bin/shush"
+            - "exec"
+            - "--"
+          Command:
+            - "yarn"
+            - "start:deploy"
+          EnvironmentFiles:
+            - Type: s3
+              Value: !Ref EnvironmentFileUrl
+          LogConfiguration:
+            LogDriver: "awsfirelens"
+            Options:
+              AWS_Region: !Ref "AWS::Region"
+              HTTP_Passwd: !Ref OpensearchPasswd
+              HTTP_User: opensearch
+              Host: !Ref OpensearchHost
+              Index: !Sub ${ApplicationName}-${EnvName}
+              Name: es
+              Port: 443
+              Type: _doc
+              tls: On
+
+        - Name: log_router
+          Image: "906394416424.dkr.ecr.us-east-2.amazonaws.com/aws-for-fluent-bit:latest"
+          LogConfiguration:
+            LogDriver: "awslogs"
+            Options:
+              awslogs-create-group: true
+              awslogs-group: !Sub ${ApplicationName}-${EnvName}-firelens
+              awslogs-region: !Ref "AWS::Region"
+              awslogs-stream-prefix: firelens
+          FirelensConfiguration:
+            Type: fluentbit
+            Options:
+              config-file-type: file
+              config-file-value: /fluent-bit/configs/parse-json.conf
+
+  ParaSpacePollingServiceHeartbeatAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "ParaSpacePollingServiceHeartbeatAlarm-${EnvName}-${ApplicationName}"
+      AlarmDescription: "Paraspace Polling Service is down"
+      Namespace: paraspace-polling-service
+      MetricName: ParaSpacePollingServiceHeartbeat
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: LessThanOrEqualToThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  PGOperationsErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "PGOperationsErrors-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when postgres db operations have errors for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: PostgresError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  OpenSeaEventHandlerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "OpenSeaEventHandlerError-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with opensea event handler for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: OpenSeaEventHandlerError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  ParaspaceEventHandlerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "ParaspaceEventHandlerError-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with opensea event handler for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: ParaSpaceEventHandlerError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  AutoCompoundHistoryHandlerErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "AutoCompoundHistoryHandlerErrorAlarm-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with auto compound history handler for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: AutoCompoundHistoryHandlerError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  SuppliedTokensErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "SuppliedTokensErrorAlarm-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with storing supplied tokens for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: SuppliedTokensError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  TimelockQueueAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "TimelockQueueError-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with polling timelock queues for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: TimelockQueueError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 5
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  ParaAccountPollingAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "ParaAccountPollingError-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with polling para accounts for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: ParaAccountPollingError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 5
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  RPCErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "RPCError-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when there're errors with rpc for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: RPCError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 5
+      Threshold: 50
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  VerifyParaAccountStatusErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "VerifyParaAccountStatusError-${EnvName}-${ApplicationName}"
+      AlarmDescription: !Sub "This alarm helps us notice when verify ParaAccount status faild for ${ApplicationName} in environment ${EnvName}"
+      Namespace: paraspace-polling-service
+      MetricName: VerifyParaAccountStatusError
+      Period: 60
+      Statistic: Sum
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+      Dimensions:
+        - Name: Env
+          Value: !Ref EnvName
+        - Name: Network
+          Value: !Ref Network
+
+  HighCpuUsageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName:
+        Fn::Join:
+          - "-"
+          - - high-cpu
+            - !Ref ApplicationName
+            - !Ref EnvName
+      AlarmDescription: "High CPU utilization for polling service"
+      MetricName: CPUUtilization
+      Namespace: AWS/ECS
+      Dimensions:
+        - Name: ServiceName
+          Value: !Sub ${ApplicationName}-${EnvName}
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref PagerDutyTopic
+      OKActions:
+        - !Ref PagerDutyTopic
+
+  PagerDutyTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Endpoint: !Sub "https://events.pagerduty.com/integration/${PagerDutyIntegrationKey}/enqueue"
+          Protocol: "HTTPS"
+
+Outputs:
+  ClusterName:
+    Description: The cluster used to create the service.
+    Value: !Ref ECSClusterName
+  ECSService:
+    Description: The created service.
+    Value: !Ref ECSService

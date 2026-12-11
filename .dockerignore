@@ -1,0 +1,15 @@
+node_modules
+
+dist
+logs
+
+
+.husky
+.github
+.idea
+.DS_Store
+.env.example
+
+README.md
+
+aws

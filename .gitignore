@@ -1,0 +1,23 @@
+# Node
+node_modules
+package-lock.json
+.env
+.env.dev
+.env.staging
+
+# Build
+build
+dist
+data
+src/generated
+
+# IDE
+*.rdb
+.vscode
+
+# Intellij IDEA
+.idea
+
+*.local
+*.tbl
+.DS_Store
